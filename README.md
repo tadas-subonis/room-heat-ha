@@ -44,7 +44,21 @@ flowchart TD
 - **Pause.** Heat off, outdoor temperature ≥20 °C, a missing required reading, or an open or unknown window contact requests 0% and switches reachable heads off. After the window closes, wait five continuous minutes.
 - **Tune per room.** Hold opening, warm-probe threshold, minimum boost duration and maximum target.
 
-**Example.** At 20.4 °C with a 21 °C target, a 33 °C probe is 12.6 °C above room temperature. An eligible cycle starts at 16% hold. A 25 °C probe gives a 4.6 °C gap and starts a full boost. [Decision code](custom_components/room_heat/policy.py)
+### From heat flow to valve commands
+
+- **In the simulator**, radiator heat delivered to the room is $G_r(R_i-T_a)$. A hotter radiator releases more heat at the same room temperature. The equations predict how temperatures change for a given valve opening.
+- **In the integration**, `Controller.decide` uses `top - air` as a measured proxy for that temperature gap and `target - air` for the room’s shortfall. It chooses the opening at each check. The switch time emerges from the readings and elapsed time. Without a probe, boost uses the configured timer. [Decision code](custom_components/room_heat/policy.py)
+- **At the valves**, `Room.actions` maps that single opening to each head’s two limit settings and HVAC mode. In Active mode with ownership confirmed, `Room.reconcile` sends commands for settings that differ from readback. [Valve commands](custom_components/room_heat/runtime.py)
+
+**Worked cycle.** Target 21 °C, default settings, Active control. The window starts closed and the room is eligible to heat. Times and readings are illustrative.
+
+| Time | Room / probe | Decision | Requested at every head |
+| --- | --- | --- | --- |
+| 07:00 | 20.4 / 25 °C | Shortfall 0.6 °C, radiator only 4.6 °C warmer. Start boost. | 100%, Heat |
+| 07:15 | 20.7 / 33 °C | Minimum boost time reached. The 12.3 °C gap signals a warm radiator. Reduce early. | 16%, Heat |
+| 07:35 | 21.3 / 32 °C | Room is 0.3 °C above target. Close the valves. | 0%, Heat |
+| 07:55 | 20.8 / 28 °C | Shortfall reaches 0.2 °C and 20 minutes have passed since closure. Restart directly at hold. | 16%, Heat |
+| 08:00 | Window opens | Pause takes priority over room demand. | 0%, Off |
 
 ## Heat balance in the offline simulator
 

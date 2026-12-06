@@ -28,6 +28,36 @@ To change sensors, tuning or valves, select **Observe**, then **Reconfigure** on
 
 The air thermometer measures comfort. An optional surface probe measures how much warmer the radiator is than the room. This helps the controller distinguish a cold radiator that needs a boost from a hot radiator that can continue delivering heat with a smaller opening. Without a probe, elapsed time determines when boost ends.
 
+### Heat balance in the offline simulator
+
+The two-radiator simulator used during development tracks four temperatures: room air $T_a$, walls and furnishings combined into one effective mass $T_m$, and each radiator $R_1, R_2$. Each equation expresses the same balance: heat capacity times the rate of temperature change equals the net heat entering that body. Time is in seconds, capacities $C$ in J/K, conductances $G$ and $H$ in W/K, and heat flows in watts.
+
+$$
+C_r \frac{dR_i}{dt} = H u_i (T_s-R_i) - G_r(R_i-T_a), \qquad i=1,2
+$$
+
+The first term is heat from supply water at temperature $T_s$. The simulator takes the reported opening percentage divided by 100 as $u_i$ and assumes water-to-radiator conductance increases linearly with it. Both radiators use the same coefficients. The second term is heat delivered to the air. When the valve closes, $u_i=0$. A radiator at 40 °C in a 20 °C room still delivers $20 G_r$ watts at that instant, and this contribution falls as the temperature gap shrinks.
+
+$$
+C_m \frac{dT_m}{dt} = G_m(T_a-T_m)
+$$
+
+$$
+C_a \frac{dT_a}{dt} =
+\sum_{i=1}^{2} G_r(R_i-T_a) + G_m(T_m-T_a)
++ (G_e+G_v)(T_o-T_a) + P
+$$
+
+The room gains heat from the radiators, exchanges heat with the interior mass, and exchanges heat with the outdoors at $T_o$ through the building envelope ($G_e$) and ventilation ($G_v$). $P$ represents other heat gains in watts. The radiator and mass terms have opposite signs in the connected bodies. Room air can therefore keep warming after valve closure for as long as its net heat input stays positive.
+
+For room volume $V$ in m³, the simulator uses $C_a=1.2 \times 1005 \times V$ and $G_v=C_a(n_c+D n_d)/3600$. Here $n_c$ is the baseline air changes per hour, $n_d$ is the extra rate while the contact is open, and $D$ is 1 when open and 0 when closed. The replay advances these equations with midpoint integration, in steps of at most two seconds between input changes.
+
+### How the integration chooses an opening
+
+The installed integration runs a discrete boost-and-hold controller. The heat balances above explain why reducing the opening early can work. At each evaluation, the controller uses the measured temperature error $e=S-T_a$, where $S$ is the target, and, when available, the measured probe difference $\Delta=T_{\rm probe}-T_a$. It needs no fitted heat capacities, estimate of water flow, or numerical ODE solver. Outdoor temperature supplies the 20 °C cutoff. The configured hold percentage supplies the holding opening.
+
+For example, consider an eligible start at a target of 21 °C and room temperature of 20.4 °C. With a 33 °C probe, $e=0.6$ °C and $\Delta=12.6$ °C. The default policy goes directly to 16% hold because the radiator is already warm. With a 25 °C probe, the same room error gives $\Delta=4.6$ °C and starts a 100% boost. The phase transitions below follow [the controller implementation](custom_components/room_heat/policy.py).
+
 | Phase | Decision with default settings |
 | --- | --- |
 | Start | When room air is at least 0.2 °C below target and 15 minutes have passed since the last opening change, begin a cycle. Go straight to 16% hold if the shortfall is under 0.4 °C or the probe is at least 12 °C warmer than the room. Otherwise open to 100%. |

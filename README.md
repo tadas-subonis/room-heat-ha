@@ -51,4 +51,3 @@ Room Heat saves the target, Heat/Off mode, authority and control phase across re
 The decision rules live in [policy.py](custom_components/room_heat/policy.py). [runtime.py](custom_components/room_heat/runtime.py) handles input events, authority, readback and retries. Run the device-free controller tests from the repository root with `python -m unittest discover -s tests -v`.
 
 Licensed under the [Apache License 2.0](LICENSE).
-

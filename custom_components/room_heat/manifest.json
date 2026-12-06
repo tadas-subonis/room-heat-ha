@@ -1,0 +1,13 @@
+{
+  "domain": "room_heat",
+  "name": "Room Heat",
+  "version": "2.0.0",
+  "config_flow": true,
+  "integration_type": "helper",
+  "iot_class": "local_push",
+  "codeowners": [
+    "@tadas-subonis"
+  ],
+  "documentation": "https://github.com/tadas-subonis/room-heat-ha",
+  "issue_tracker": "https://github.com/tadas-subonis/room-heat-ha/issues"
+}

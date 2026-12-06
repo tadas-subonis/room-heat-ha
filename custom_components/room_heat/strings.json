@@ -1,0 +1,45 @@
+{
+  "title": "Room Heat",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Configure a room",
+        "description": "Choose the room and outdoor temperature sources. Optional writer guards must be off for Active control.",
+        "data": {
+          "name": "Room name",
+          "thermometer": "Room temperature",
+          "outdoor": "Outdoor temperature sensor or weather entity",
+          "door": "Window or door contact",
+          "probe": "Radiator surface temperature",
+          "legacy": "Conflicting writers to check",
+          "maximum": "Maximum target (°C)",
+          "hold_percent": "Holding opening (%)",
+          "probe_gap": "Warm radiator threshold above room (°C)",
+          "minimum_boost_minutes": "Minimum boost (minutes)"
+        }
+      },
+      "valve": {
+        "title": "Map a radiator valve",
+        "description": "Select both percentage controls on the same head. Choose the closing convention specified for your valve.",
+        "data": {
+          "climate": "Valve thermostat",
+          "opening": "Opening limit",
+          "closing": "Closing limit",
+          "mapping": "Closing convention",
+          "external": "External temperature mode switch",
+          "adaptive": "Adaptive mode switch",
+          "add_another": "Add another radiator to this room"
+        }
+      }
+    },
+    "error": {
+      "duplicate_valve": "Each valve control must be distinct and belong to only one room.",
+      "required": "Enter a room name.",
+      "virtual_valve": "Select the physical valve thermostat."
+    },
+    "abort": {
+      "active": "Switch room authority to Observe before changing its configuration.",
+      "reconfigure_successful": "Room configuration saved."
+    }
+  }
+}

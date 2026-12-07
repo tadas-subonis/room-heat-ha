@@ -129,6 +129,39 @@ T(t)&=T_\infty+(T_0-T_\infty)e^{-kt}
 - **Peak after closure.** Set $u=0$. Residual heat decays as $q_0e^{-at}$. If the room initially warms, its peak occurs when $q_0e^{-at}=k[T(t)-E]$, where heat input equals loss.
 - **Boost duration for a deadline.** For a deadline $D$, evaluate the solution at full opening for $s$ hours. Carry both final values $(T,q)$ into a second interval at $u_h$ for $D-s$ hours. Solve $T(D;s)=S$ for $s$ by bisection when the endpoints bracket the target.
 
+### Calibrating a room from observations
+
+Room Heat uses the room settings you configure. Parameter fitting is an **offline** analysis of Home Assistant recorder history. There is no automatic learning period after installation.
+
+| What to record | Which estimate it supports |
+| --- | --- |
+| Timestamped room air (°C), outdoor temperature (°C), window state, and each valve’s reported opening (%) | Long closed-window, zero-opening periods constrain the effective cooling rate $k$ and background equilibrium $E$. Use periods after the radiator has cooled. |
+| A cold start, subsequent changes in opening, room air and preferably a surface probe (°C) | The rise and its timing constrain effective heat gain $g$ and lag $\tau$. Capture several fresh readings across the rise. A five-second controller check adds no thermometer observation. |
+| Radiator surface and room air across a closure | The decay of their difference estimates $C_r/G_r$. A cooldown alone gives this ratio. Separate capacity and conductance estimates need another constraint, such as a known capacity or measured thermal power. |
+| Sustained partial openings near target, with room target, mode and supply temperature if available | The eventual room temperature constrains holding gain. Repeat at different openings and outdoor temperatures. Mark sun, cooking, ventilation and supply changes. |
+| Room volume (m³), radiator-specific probes or independently varying valve openings | Volume constrains air capacity. When two valves always move together and only room air is observed, fit their combined output. Individual radiator gains are ambiguous. |
+
+**Two fits you can reproduce**
+
+- **Room cooldown.** Fit $T(t)=E+(T_0-E)e^{-kt}$ to fresh room readings at their actual times. In the historical overnight run, 14 changed readings across 6½ hours gave $E=22.22$ °C and $1/k=1.73$ hours. This is the effective room cooling time.
+- **Radiator cooldown.** With both valves closed and room air approximately steady, let $\Delta_j=R(t_j)-T_a(t_j)$. For a positive, falling gap, estimate the apparent radiator time constant from two readings:
+
+```math
+\widehat{\tau}_r=\frac{t_2-t_1}{\ln(\Delta_1/\Delta_2)}.
+```
+
+  Across 15 qualifying cooldowns in one room, the median was **61 minutes** (range **51–130 minutes**). Each had a closed contact, zero readback on both heads, at least three probe readings spanning 20 minutes or more, and room readings at most 20 minutes old. The initial gap was at least 5 °C. Only intervals with a positive, smaller final gap qualified. This spread includes probe lag and changing room conditions.
+
+**Gain, lag and user settings.** The two-state fit tries candidate lags, replays the measured valve sequence and picks the gain that minimizes squared room-temperature errors for each lag. One three-reading warm-up gave $g=3.185$ °C/h and $\tau=6.5$ minutes under the overnight cooling assumptions. Changing those assumptions fit the same warm-up almost equally well but moved the estimated holding opening from **23% to 14.5%**. The aggregate warm-up lag and surface cooldown time measure different responses. Tune the configured hold percentage, minimum boost and probe threshold by comparing recovery time, overshoot and drift on separate cycles.
+
+**When are estimates stable enough?** A first-order response completes about 95% of its change in three time constants under steady inputs. That describes how long to observe **one transient**. Confidence in a room fit requires independent episodes:
+
+1. Fit on whole cooldowns, warm-ups and partial holds. Reserve later days for validation and keep their temperatures out of fitting.
+2. Freeze the coefficients. Replay the recorded openings on those days and compare room-temperature error, peak and timing against a simple baseline that keeps the initial temperature constant.
+3. Add another day and refit. Look for stable estimates **and** predictions accurate enough for the intended tolerance across cold starts, warm starts and different outdoor conditions.
+
+The historical four-state model had held-out room RMSEs of **0.58 °C** and **0.93 °C** on two same-day episodes. The constant-temperature baseline scored **0.49 °C** and **1.08 °C**, respectively. These results do not establish ±0.2 °C forecast accuracy or a reliable number of days to convergence.
+
 ## Home Assistant API
 
 Each configured room exposes a `climate` entity for temperature and Heat/Off mode, and a `select` entity for command authority. A dashboard, automation or external HA client calls a standard Home Assistant action with the room entity ID. HA routes it to the corresponding Python method.

@@ -44,11 +44,7 @@ flowchart TD
 - **Pause.** Heat off, outdoor temperature ≥20 °C, a missing required reading, or an open or unknown window contact requests 0% and switches reachable heads off. After the window closes, wait five continuous minutes.
 - **Tune per room.** Hold opening, warm-probe threshold, minimum boost duration and maximum target.
 
-### From heat flow to valve commands
-
-- **In the simulator**, radiator heat delivered to the room is $G_r(R_i-T_a)$. A hotter radiator releases more heat at the same room temperature. The equations predict how temperatures change for a given valve opening.
-- **In the integration**, `Controller.decide` uses `top - air` as a measured proxy for that temperature gap and `target - air` for the room’s shortfall. It chooses the opening at each check. The switch time emerges from the readings and elapsed time. Without a probe, boost uses the configured timer. [Decision code](custom_components/room_heat/policy.py)
-- **At the valves**, `Room.actions` maps that single opening to each head’s two limit settings and HVAC mode. In Active mode with ownership confirmed, `Room.reconcile` sends commands for settings that differ from readback. [Valve commands](custom_components/room_heat/runtime.py)
+### Example valve cycle
 
 **Worked cycle.** Target 21 °C, default settings, Active control. The window starts closed and the room is eligible to heat. Times and readings are illustrative.
 
@@ -62,7 +58,7 @@ flowchart TD
 
 ## Heat balance in the offline simulator
 
-The development simulator tracks room air, the interior mass (walls and furnishings), and two radiators. Each equation balances heat entering and leaving one body. The installed controller uses the measured temperatures and timing rules above.
+The development simulator tracks room air, the interior mass (walls and furnishings), and two radiators. Each equation balances heat entering and leaving one body.
 
 ```mermaid
 flowchart LR
@@ -104,6 +100,34 @@ An open window increases ventilation. For room volume $V$ (m³), baseline air ch
 ```math
 C_a = 1.2 \times 1005 \times V, \qquad G_v = \frac{C_a(n_c + D n_d)}{3600}.
 ```
+
+### Formulas derived from the heat balances
+
+**Radiator temperature and cooldown.** Hold the opening $u_i$, supply temperature $T_s$ and room temperature $T_a$ constant over one interval. Collecting the terms in $R_i$ gives its equilibrium temperature and response time (seconds):
+
+```math
+R_\infty=\frac{H u_i T_s+G_r T_a}{H u_i+G_r},\qquad
+\tau_r=\frac{C_r}{H u_i+G_r},\qquad
+R_i(t)=R_\infty+[R_i(0)-R_\infty]e^{-t/\tau_r}.
+```
+
+At closure, $u_i=0$. The radiator’s excess temperature above room air halves every $(C_r/G_r)\ln 2$ seconds while $T_a$ stays constant.
+
+**Room temperature at a fixed opening.** The offline two-state replay combines both radiators into a heat rate $q$ (°C/h). Time $t$ is now in hours. Let $E$ be the zero-input equilibrium room temperature, $k$ the room loss rate (1/h), $g$ the full-opening gain (°C/h), $u$ the shared opening fraction, and $a=1/\tau$ the radiator response rate (1/h). Its balances are $\dot q=a(gu-q)$ and $\dot T=q-k(T-E)$. Solving the first and substituting it into the second gives:
+
+```math
+\begin{aligned}
+q(t)&=gu+(q_0-gu)e^{-at},\\
+T_\infty&=E+\frac{gu}{k},\\
+T(t)&=T_\infty+(T_0-T_\infty)e^{-kt}
+       +(q_0-gu)\frac{e^{-at}-e^{-kt}}{k-a}.
+\end{aligned}
+```
+
+- **Equal rates.** When $k=a$, the fraction in the last term becomes $t e^{-kt}$.
+- **Holding opening.** Set $T_\infty=S$ for target $S$. The required opening is $u_h=k(S-E)/g$. A steady target is achievable in this model when $0\le u_h\le1$.
+- **Peak after closure.** Set $u=0$. Residual heat decays as $q_0e^{-at}$. If the room initially warms, its peak occurs when $q_0e^{-at}=k[T(t)-E]$, where heat input equals loss.
+- **Boost duration for a deadline.** For a deadline $D$, evaluate the solution at full opening for $s$ hours. Carry both final values $(T,q)$ into a second interval at $u_h$ for $D-s$ hours. Solve $T(D;s)=S$ for $s$ by bisection when the endpoints bracket the target.
 
 ## Home Assistant API
 

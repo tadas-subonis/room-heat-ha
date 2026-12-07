@@ -105,6 +105,38 @@ An open window increases ventilation. For room volume $V$ (m³), baseline air ch
 C_a = 1.2 \times 1005 \times V, \qquad G_v = \frac{C_a(n_c + D n_d)}{3600}.
 ```
 
+## Home Assistant API
+
+Each configured room exposes a `climate` entity for temperature and Heat/Off mode, and a `select` entity for command authority. A dashboard, automation or external HA client calls a standard Home Assistant action with the room entity ID. HA routes it to the corresponding Python method.
+
+| Action | Target and data | Method HA calls |
+| --- | --- | --- |
+| `climate.set_temperature` | Room thermostat · `temperature: 21` on a Celsius installation | `Thermostat.async_set_temperature(**kwargs)` updates the room target. |
+| `climate.set_hvac_mode` | Room thermostat · `hvac_mode: heat` or `"off"` | `Thermostat.async_set_hvac_mode(hvac_mode)` enables heat or requests a pause. |
+| `select.select_option` | Room authority selector · `option: Active` or `Observe` | `Authority.async_select_option(option)` changes authority. Active requires ownership and consistent valve readbacks. |
+
+Example automation action (replace the example entity ID with your room thermostat):
+
+```yaml
+action: climate.set_temperature
+target:
+  entity_id: climate.studio_room_heat
+data:
+  temperature: 21
+```
+
+### What happens after a call
+
+1. **Evaluate.** A target or mode change wakes the room controller. HA also invokes callbacks registered with `async_track_state_change_event` for configured inputs and valve readbacks, and `async_track_time_interval` every five seconds.
+2. **Command the heads.** In Active mode with ownership confirmed, Room Heat calls `hass.services.async_call` for mismatched settings. It uses `number.set_value` for valve limits, `climate.set_hvac_mode` and `climate.set_temperature` for physical heads, and `switch.turn_off` for configured adaptive or external-sensing switches. Observe only calculates demand.
+3. **Publish state.** Both entities subscribe in `async_added_to_hass`. After evaluation, `async_write_ha_state` publishes the result. HA reads thermostat properties `native_current_temperature`, `native_target_temperature`, `hvac_mode`, `hvac_action` and `extra_state_attributes`. The selector reports `current_option`. [Thermostat implementation](custom_components/room_heat/climate.py) · [Authority selector](custom_components/room_heat/select.py)
+
+### How HA loads a room
+
+- **Configure.** HA opens `async_step_user` for room settings and submits each valve form to `async_step_valve`. **Reconfigure** enters through `async_step_reconfigure`. [Setup flow](custom_components/room_heat/config_flow.py)
+- **Load.** HA calls `async_setup_entry(hass, entry)`. Room Heat restores saved state, forwards setup to the climate and select platforms, then starts listening. Each platform registers its entity through `async_add_entities`.
+- **Unload.** HA calls `async_unload_entry(hass, entry)`. Room Heat removes listeners, waits for pending evaluation, saves state and unloads both platforms. [Entry lifecycle](custom_components/room_heat/__init__.py)
+
 ## Schedules, diagnostics and recovery
 
 - **Schedule.** Send `climate.set_temperature` to the room thermostat. It accepts 0.25 °C targets and rounds head setpoints to 0.5 °C.

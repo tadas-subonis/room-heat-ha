@@ -1,178 +1,42 @@
 # Room Heat for Home Assistant
 
-Control all radiators in a room from one thermometer and one target. Room Heat opens the valves wide for a cold start, then reduces their opening while the hot radiators continue warming the room.
+Use one thermometer and one target for all the radiators in a room. Room Heat opens the valves wide when the room is cold, then reduces the opening so heat left in the radiators can finish warming the room.
+
+[Control rules](#how-the-integration-chooses-an-opening) · [Heat balances](#heat-balance-in-the-offline-simulator) · [Setup](#set-up-a-room) · [Schedules](#schedule-the-room) · [Calibration](#calibrating-a-room-from-observations) · [Troubleshooting](#troubleshooting)
+
+## What you need
+
+- **Home Assistant Core 2026.11 or newer.**
+- **Per room** — a room thermometer and an outdoor temperature sensor or weather entity. Both °C and °F work.
+- **Per radiator** — a Heat/Off thermostat with 0.5 °C setpoint steps and writable opening and closing limits from 0 to 100% in 1% steps. Room Heat was developed with SONOFF TRVZB and TRV-ZBT heads on ZHA.
+
+Optional inputs include a radiator surface probe, a window contact and guards that detect other controllers. You can also select switches for Room Heat to turn off adaptive or external-sensing modes.
 
 ## Install
 
-Requires **Home Assistant Core 2026.11 or newer**.
+1. [Add Room Heat to HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=tadas-subonis&repository=room-heat-ha&category=integration), select **Download** and restart Home Assistant.
+2. [Open setup](https://my.home-assistant.io/redirect/config_flow_start/?domain=room_heat) or go to **Settings → Devices & services → Add integration → Room Heat**.
 
-1. [Add Room Heat to HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=tadas-subonis&repository=room-heat-ha&category=integration), choose **Download**, then restart Home Assistant.
-2. Open **Settings → Devices & services → Add integration → Room Heat**. [Open setup](https://my.home-assistant.io/redirect/config_flow_start/?domain=room_heat)
-
-**Manual install.** Extract `custom_components/room_heat` from the [repository ZIP](https://github.com/tadas-subonis/room-heat-ha/archive/refs/heads/master.zip) into your configuration’s `custom_components` folder. Restart and follow step 2.
+For manual installation, copy `custom_components/room_heat` from the [repository ZIP](https://github.com/tadas-subonis/room-heat-ha/archive/refs/heads/master.zip) into your configuration’s `custom_components` folder. Restart and follow step 2.
 
 ## Set up a room
 
-- **Required per room.** A room thermometer and an outdoor temperature sensor or weather entity. Both °C and °F are supported.
-- **Required per valve.** A Heat/Off thermostat accepting 0.5 °C setpoints, plus writable opening and closing limits covering 0–100% in one-point steps. Originally developed with SONOFF TRVZB and TRV-ZBT heads on ZHA.
-- **Optional.** A radiator surface probe, a window contact, competing-writer guards, and switches for Room Heat to disable adaptive or external-sensing modes.
+1. Create one entry per room. Add each valve and choose how its closing limit relates to its opening limit.
 
-1. Create one entry per room. Add each valve and choose its closing convention from the table.
-2. Start in **Observe**. Set a target and check the thermostat’s phase, reason and requested opening. Observe sends no valve commands.
-3. Save the original valve settings, disable other writers and align all heads at a known opening. For a closed start, use the last column below. When `confirmed_opening` reads 0, select **Active**.
+   | Valve convention | Opening / closing at 16% | Fully closed |
+   | --- | --- | --- |
+   | Complementary | 16 / 84 | 0 / 100 |
+   | Matching | 16 / 16 | 0 / 0 |
 
-| Valve convention | Opening / closing at 16% demand | Closed start |
-| --- | --- | --- |
-| Complementary | 16 / 84 | 0 / 100 |
-| Matching | 16 / 16 | 0 / 0 |
+2. Start in **Observe**. Set a room target and check `phase`, `reason` and `requested_opening` on the room thermostat. Observe sends no commands.
+3. Save the original valve settings. Disable any other controllers or automations that write to the heads.
+4. Set all valves to the same known opening. For a closed start, use the last column above. Wait for `confirmed_opening` to show 0, then select **Active**.
 
-## How the integration chooses an opening
+**To hand control back**, select **Observe**. The heads keep their last settings. Restore the saved settings before enabling another controller. If upgrading a legacy fixed-room entry, reconfigure its mappings in Observe before activating it.
 
-The controller checks sensor changes and runs every five seconds. **Shortfall** means target minus room temperature. The diagram uses default settings.
+## Schedule the room
 
-```mermaid
-flowchart TD
-    A["Idle: shortfall ≥ 0.2 °C and ≥ 15 min since last opening change"] --> B{"Shortfall < 0.4 °C or probe ≥ 12 °C above room?"}
-    B -->|Yes| H["Hold at 16%"]
-    B -->|No| C["Boost at 100%"]
-    C -->|"After 15 min: no probe, warm probe, or shortfall ≤ 0.1 °C"| H
-    C -->|"At 45 min regardless"| H
-```
-
-- **Fine adjustment.** After ≥60 minutes in the cycle and ≥30 minutes at hold, adjust once by four percentage points if the room is more than 0.1 °C from target. Open further if cold, close further if warm.
-- **Close.** More than 0.2 °C above target closes the valves. A target change reassesses demand immediately.
-- **Pause.** Heat off, outdoor temperature ≥20 °C, a missing required reading, or an open or unknown window contact requests 0% and switches reachable heads off. After the window closes, wait five continuous minutes.
-- **Tune per room.** Hold opening, warm-probe threshold, minimum boost duration and maximum target.
-
-### Example valve cycle
-
-**Worked cycle.** Target 21 °C, default settings, Active control. The window starts closed and the room is eligible to heat. Times and readings are illustrative.
-
-| Time | Room / probe | Decision | Requested at every head |
-| --- | --- | --- | --- |
-| 07:00 | 20.4 / 25 °C | Shortfall 0.6 °C, radiator only 4.6 °C warmer. Start boost. | 100%, Heat |
-| 07:15 | 20.7 / 33 °C | Minimum boost time reached. The 12.3 °C gap signals a warm radiator. Reduce early. | 16%, Heat |
-| 07:35 | 21.3 / 32 °C | Room is 0.3 °C above target. Close the valves. | 0%, Heat |
-| 07:55 | 20.8 / 28 °C | Shortfall reaches 0.2 °C and 20 minutes have passed since closure. Restart directly at hold. | 16%, Heat |
-| 08:00 | Window opens | Pause takes priority over room demand. | 0%, Off |
-
-## Heat balance in the offline simulator
-
-The development simulator tracks room air, the interior mass (walls and furnishings), and two radiators. Each equation balances heat entering and leaving one body.
-
-```mermaid
-flowchart LR
-    W["Supply water"] -->|"Valve opening"| R["Radiators 1 and 2"]
-    R -->|"Heat from warm metal"| A["Room air"]
-    A <--> M["Walls and furnishings"]
-    A <-->|"Envelope and ventilation"| O["Outdoors"]
-    P["Other heat gains"] --> A
-```
-
-**Radiator** · Water supplies heat through the valve. A warm radiator keeps releasing heat after closure because its temperature still exceeds the room’s.
-
-```math
-C_r \frac{dR_i}{dt} = H u_i (T_s-R_i) - G_r(R_i-T_a), \qquad i \in \{1,2\}
-```
-
-**Interior mass** · Walls and furnishings absorb heat when the air is warmer and release it when the air cools.
-
-```math
-C_m \frac{dT_m}{dt} = G_m(T_a-T_m)
-```
-
-**Room air** · Add heat from both radiators, the interior mass, exchange with outdoors and other gains.
-
-```math
-C_a \frac{dT_a}{dt} = \sum_{i=1}^{2} G_r(R_i-T_a) + G_m(T_m-T_a) + (G_e+G_v)(T_o-T_a) + P
-```
-
-| Symbols | Meaning |
-| --- | --- |
-| $R_i$, $T_s$, $T_a$, $T_m$, $T_o$ | Radiator, supply water, air, interior mass and outdoor temperatures (°C) |
-| $u_i$, $H$ | Valve opening fraction (0–1) and full-open water-to-radiator conductance (W/K) |
-| $C_r$, $C_m$, $C_a$ | Heat capacities (J/K). Time is in seconds. |
-| $G_r$, $G_m$, $G_e$, $G_v$ | Conductances to room air from radiator, mass, envelope and ventilation (W/K) |
-| $P$ | Other heat gains (W) |
-
-An open window increases ventilation. For room volume $V$ (m³), baseline air changes per hour $n_c$, extra open-window rate $n_d$, and contact $D$ (open = 1, closed = 0), the simulator uses
-
-```math
-C_a = 1.2 \times 1005 \times V, \qquad G_v = \frac{C_a(n_c + D n_d)}{3600}.
-```
-
-### Formulas derived from the heat balances
-
-**Radiator temperature and cooldown.** Hold the opening $u_i$, supply temperature $T_s$ and room temperature $T_a$ constant over one interval. Collecting the terms in $R_i$ gives its equilibrium temperature and response time (seconds):
-
-```math
-R_\infty=\frac{H u_i T_s+G_r T_a}{H u_i+G_r},\qquad
-\tau_r=\frac{C_r}{H u_i+G_r},\qquad
-R_i(t)=R_\infty+[R_i(0)-R_\infty]e^{-t/\tau_r}.
-```
-
-At closure, $u_i=0$. The radiator’s excess temperature above room air halves every $(C_r/G_r)\ln 2$ seconds while $T_a$ stays constant.
-
-**Room temperature at a fixed opening.** The offline two-state replay combines both radiators into a heat rate $q$ (°C/h). Time $t$ is now in hours. Let $E$ be the zero-input equilibrium room temperature, $k$ the room loss rate (1/h), $g$ the full-opening gain (°C/h), $u$ the shared opening fraction, and $a=1/\tau$ the radiator response rate (1/h). Its balances are $\dot q=a(gu-q)$ and $\dot T=q-k(T-E)$. Solving the first and substituting it into the second gives:
-
-```math
-\begin{aligned}
-q(t)&=gu+(q_0-gu)e^{-at},\\
-T_\infty&=E+\frac{gu}{k},\\
-T(t)&=T_\infty+(T_0-T_\infty)e^{-kt}
-       +(q_0-gu)\frac{e^{-at}-e^{-kt}}{k-a}.
-\end{aligned}
-```
-
-- **Equal rates.** When $k=a$, the fraction in the last term becomes $t e^{-kt}$.
-- **Holding opening.** Set $T_\infty=S$ for target $S$. The required opening is $u_h=k(S-E)/g$. A steady target is achievable in this model when $0\le u_h\le1$.
-- **Peak after closure.** Set $u=0$. Residual heat decays as $q_0e^{-at}$. If the room initially warms, its peak occurs when $q_0e^{-at}=k[T(t)-E]$, where heat input equals loss.
-- **Boost duration for a deadline.** For a deadline $D$, evaluate the solution at full opening for $s$ hours. Carry both final values $(T,q)$ into a second interval at $u_h$ for $D-s$ hours. Solve $T(D;s)=S$ for $s$ by bisection when the endpoints bracket the target.
-
-### Calibrating a room from observations
-
-Room Heat uses the room settings you configure. Parameter fitting is an **offline** analysis of Home Assistant recorder history. There is no automatic learning period after installation.
-
-| What to record | Which estimate it supports |
-| --- | --- |
-| Timestamped room air (°C), outdoor temperature (°C), window state, and each valve’s reported opening (%) | Long closed-window, zero-opening periods constrain the effective cooling rate $k$ and background equilibrium $E$. Use periods after the radiator has cooled. |
-| A cold start, subsequent changes in opening, room air and preferably a surface probe (°C) | The rise and its timing constrain effective heat gain $g$ and lag $\tau$. Capture several fresh readings across the rise. A five-second controller check adds no thermometer observation. |
-| Radiator surface and room air across a closure | The decay of their difference estimates $C_r/G_r$. A cooldown alone gives this ratio. Separate capacity and conductance estimates need another constraint, such as a known capacity or measured thermal power. |
-| Sustained partial openings near target, with room target, mode and supply temperature if available | The eventual room temperature constrains holding gain. Repeat at different openings and outdoor temperatures. Mark sun, cooking, ventilation and supply changes. |
-| Room volume (m³), radiator-specific probes or independently varying valve openings | Volume constrains air capacity. When two valves always move together and only room air is observed, fit their combined output. Individual radiator gains are ambiguous. |
-
-**Two fits you can reproduce**
-
-- **Room cooldown.** Fit $T(t)=E+(T_0-E)e^{-kt}$ to fresh room readings at their actual times. In the historical overnight run, 14 changed readings across 6½ hours gave $E=22.22$ °C and $1/k=1.73$ hours. This is the effective room cooling time.
-- **Radiator cooldown.** With both valves closed and room air approximately steady, let $\Delta_j=R(t_j)-T_a(t_j)$. For a positive, falling gap, estimate the apparent radiator time constant from two readings:
-
-```math
-\widehat{\tau}_r=\frac{t_2-t_1}{\ln(\Delta_1/\Delta_2)}.
-```
-
-  Across 15 qualifying cooldowns in one room, the median was **61 minutes** (range **51–130 minutes**). Each had a closed contact, zero readback on both heads, at least three probe readings spanning 20 minutes or more, and room readings at most 20 minutes old. The initial gap was at least 5 °C. Only intervals with a positive, smaller final gap qualified. This spread includes probe lag and changing room conditions.
-
-**Gain, lag and user settings.** The two-state fit tries candidate lags, replays the measured valve sequence and picks the gain that minimizes squared room-temperature errors for each lag. One three-reading warm-up gave $g=3.185$ °C/h and $\tau=6.5$ minutes under the overnight cooling assumptions. Changing those assumptions fit the same warm-up almost equally well but moved the estimated holding opening from **23% to 14.5%**. The aggregate warm-up lag and surface cooldown time measure different responses. Tune the configured hold percentage, minimum boost and probe threshold by comparing recovery time, overshoot and drift on separate cycles.
-
-**When are estimates stable enough?** A first-order response completes about 95% of its change in three time constants under steady inputs. That describes how long to observe **one transient**. Confidence in a room fit requires independent episodes:
-
-1. Fit on whole cooldowns, warm-ups and partial holds. Reserve later days for validation and keep their temperatures out of fitting.
-2. Freeze the coefficients. Replay the recorded openings on those days and compare room-temperature error, peak and timing against a simple baseline that keeps the initial temperature constant.
-3. Add another day and refit. Look for stable estimates **and** predictions accurate enough for the intended tolerance across cold starts, warm starts and different outdoor conditions.
-
-The historical four-state model had held-out room RMSEs of **0.58 °C** and **0.93 °C** on two same-day episodes. The constant-temperature baseline scored **0.49 °C** and **1.08 °C**, respectively. These results do not establish ±0.2 °C forecast accuracy or a reliable number of days to convergence.
-
-## Home Assistant API
-
-Each configured room exposes a `climate` entity for temperature and Heat/Off mode, and a `select` entity for command authority. A dashboard, automation or external HA client calls a standard Home Assistant action with the room entity ID. HA routes it to the corresponding Python method.
-
-| Action | Target and data | Method HA calls |
-| --- | --- | --- |
-| `climate.set_temperature` | Room thermostat · `temperature: 21` on a Celsius installation | `Thermostat.async_set_temperature(**kwargs)` updates the room target. |
-| `climate.set_hvac_mode` | Room thermostat · `hvac_mode: heat` or `"off"` | `Thermostat.async_set_hvac_mode(hvac_mode)` enables heat or requests a pause. |
-| `select.select_option` | Room authority selector · `option: Active` or `Observe` | `Authority.async_select_option(option)` changes authority. Active requires ownership and consistent valve readbacks. |
-
-Example automation action (replace the example entity ID with your room thermostat):
+Send your schedule to the **room thermostat**. Replace the example entity ID with yours. This action sets a 21 °C target on a Celsius installation.
 
 ```yaml
 action: climate.set_temperature
@@ -182,23 +46,189 @@ data:
   temperature: 21
 ```
 
-### What happens after a call
+The room accepts 0.25 °C steps. Room Heat rounds each head’s setpoint to 0.5 °C. See the [Home Assistant API](docs/api.md) for mode and authority controls.
 
-1. **Evaluate.** A target or mode change wakes the room controller. HA also invokes callbacks registered with `async_track_state_change_event` for configured inputs and valve readbacks, and `async_track_time_interval` every five seconds.
-2. **Command the heads.** In Active mode with ownership confirmed, Room Heat calls `hass.services.async_call` for mismatched settings. It uses `number.set_value` for valve limits, `climate.set_hvac_mode` and `climate.set_temperature` for physical heads, and `switch.turn_off` for configured adaptive or external-sensing switches. Observe only calculates demand.
-3. **Publish state.** Both entities subscribe in `async_added_to_hass`. After evaluation, `async_write_ha_state` publishes the result. HA reads thermostat properties `native_current_temperature`, `native_target_temperature`, `hvac_mode`, `hvac_action` and `extra_state_attributes`. The selector reports `current_option`. [Thermostat implementation](custom_components/room_heat/climate.py) · [Authority selector](custom_components/room_heat/select.py)
+## How the integration chooses an opening
 
-### How HA loads a room
+**Why reduce the opening while the room is still cold?** At 07:15 in the example below, the air is 0.3 °C below target, but the radiator is already 12.3 °C warmer than the air. It will keep heating the room even if the valve closes. Room Heat uses that temperature difference to decide when to ease off.
 
-- **Configure.** HA opens `async_step_user` for room settings and submits each valve form to `async_step_valve`. **Reconfigure** enters through `async_step_reconfigure`. [Setup flow](custom_components/room_heat/config_flow.py)
-- **Load.** HA calls `async_setup_entry(hass, entry)`. Room Heat restores saved state, forwards setup to the climate and select platforms, then starts listening. Each platform registers its entity through `async_add_entities`.
-- **Unload.** HA calls `async_unload_entry(hass, entry)`. Room Heat removes listeners, waits for pending evaluation, saves state and unloads both platforms. [Entry lifecycle](custom_components/room_heat/__init__.py)
+### Example valve cycle
 
-## Schedules, diagnostics and recovery
+The target is 21 °C. Both heads start closed, heating is enabled and the window has been closed for at least five minutes. These readings illustrate the default rules.
 
-- **Schedule.** Send `climate.set_temperature` to the room thermostat. It accepts 0.25 °C targets and rounds head setpoints to 0.5 °C.
-- **Readback.** `requested_opening` is the controller’s demand. `confirmed_opening` means every head reports matching limit settings. Water flow requires a separate measurement.
-- **Alerts.** Check for competing writers, unconfirmed commands or repeated comfort misses. Quiet sensors retain their last numeric reading. [Runtime code](custom_components/room_heat/runtime.py)
-- **Reconfigure or hand back control.** Select **Observe**. Heads retain their last settings. Restore saved settings before enabling another writer. After upgrading a legacy fixed-room entry, reconfigure its mappings in Observe before activating it.
+| Time | Room | Radiator probe | Decision | Each head |
+| --- | ---: | ---: | --- | --- |
+| 07:00 | 20.4 °C | 25 °C | Cold room and cool radiator → boost | 100%, Heat |
+| 07:15 | 20.7 °C | 33 °C | Warm radiator → hold | 16%, Heat |
+| 07:35 | 21.3 °C | 32 °C | Above the upper limit → close | 0%, Heat |
+| 07:55 | 20.8 °C | 28 °C | Small shortfall → skip boost | 16%, Heat |
+| 08:00 | — | — | Window opens → pause | 0%, Off |
 
-Run controller tests with `python -m unittest discover -s tests -v`. [Apache License 2.0](LICENSE).
+### The decision rules
+
+The [controller](custom_components/room_heat/policy.py) remembers its phase and when it last moved the valves. It checks inputs on changes and every five seconds. Two differences drive the decisions, both in °C.
+
+```math
+e = S - T_a, \qquad \Delta = T_{\rm probe} - T_a
+```
+
+Here $S$ is the target and $T_a$ is room air temperature. A positive $e$ means the room is cold. A large $\Delta$ indicates stored heat in the radiator.
+
+| Phase | Default rule |
+| --- | --- |
+| Idle | Start when $e \ge 0.2$ and at least 15 minutes have passed since the last opening change. Go straight to hold if $e < 0.4$ or $\Delta \ge 12$. Otherwise boost. |
+| Boost (100%) | After 15 minutes, switch to hold if $\Delta \ge 12$, $e \le 0.1$, or no probe is configured. Switch by 45 minutes regardless. |
+| Hold (16%) | After 60 minutes in the cycle **and** 30 minutes in hold, make at most one correction. Add four percentage points if $e > 0.1$ or subtract four if $e < -0.1$. |
+
+**Close** when the room exceeds the target by more than 0.2 °C. The heads stay in Heat mode. The gap between closing and restarting prevents small temperature fluctuations from repeatedly moving the valves. A target change resets the phase and triggers an immediate check.
+
+**Pause** takes priority. Off mode, outdoor temperature at or above 20 °C, a missing required reading (including a configured probe), or an open or unknown window contact requests 0% and switches reachable heads off. Heating requires five continuous minutes of closed contact.
+
+### From a decision to a valve command
+
+The [runtime](custom_components/room_heat/runtime.py) separates calculation from control. In **Observe**, it publishes demand without writing to the heads. To enter **Active**, the room must own its thermostat, all configured competing controllers must be off and the valve limits must agree. Room Heat adopts that opening. If ownership fails later, writes stop.
+
+At 07:15 the requested opening is 16%. For a complementary head, the runtime compares the reported limits with 16 and $100-16=84$. It sends only changes, then checks the reported settings again. A successful Home Assistant call, matching valve limits and actual water flow are three different observations.
+
+## Heat balance in the offline simulator
+
+The live controller uses the rules above. The following two models help explain and test them offline. The first tracks **where heat goes**. The second estimates **how room temperature responds to a sequence of valve settings**.
+
+### Why does a radiator keep heating after closure?
+
+The simulator tracks four temperatures: two radiators $R_1,R_2$, room air $T_a$ and the walls and furnishings $T_m$. Each stores energy. Its heat capacity $C$ (J/K) tells us how much energy raises its temperature by one degree. Conductance $G$ (W/K) tells us how much power flows per degree of temperature difference.
+
+```math
+\underbrace{C\frac{dT}{dt}}_{\text{rate of energy storage}}
+= \underbrace{\sum_j G_j(T_j-T)}_{\text{net heat transfer}} + \underbrace{P}_{\text{other heat input}}
+```
+
+Time is in seconds, so every term is in watts. A hotter neighbour contributes heat. A colder one removes it.
+
+**Radiator.** Water at temperature $T_s$ supplies heat through the valve. The model approximates water-side conductance as $H u_i$, where $H$ is its full-open value and $u_i$ is the opening fraction. The radiator transfers heat to the air through conductance $G_r$.
+
+```math
+C_r\frac{dR_i}{dt}=\underbrace{H u_i(T_s-R_i)}_{\text{from water}}
+-\underbrace{G_r(R_i-T_a)}_{\text{to air}}
+```
+
+Take the **07:15** readings and treat the probe as the radiator temperature. With illustrative values $T_s=55$ °C, $H=55$ W/K and $G_r=16$ W/K, the radiator gives the room $16(33-20.7)=196.8$ W.
+
+| Valve setting at that instant | Power from water | Power to air | Net power stored in radiator |
+| --- | ---: | ---: | ---: |
+| 100% | 1,210 W | 196.8 W | +1,013.2 W |
+| 16% | 193.6 W | 196.8 W | −3.2 W |
+| 0% | 0 W | 196.8 W | −196.8 W |
+
+Changing the valve immediately changes the input. The output changes as the metal cools. **At 16% the radiator is already cooling slightly while still warming the air.** The example assumes a linear valve response. A real 16% limit need not produce 16% of full flow.
+
+**Walls and furnishings.** When the air warms first, the interior absorbs heat. When the air cools first, the same term changes sign.
+
+```math
+C_m\frac{dT_m}{dt}=G_m(T_a-T_m)
+```
+
+**Room air.** Add both radiators, the interior, outdoor exchange and other gains $P$ such as sunlight. The radiator term appears with the opposite sign here because energy leaving the radiator enters the air.
+
+```math
+C_a\frac{dT_a}{dt}=\sum_{i=1}^{2} G_r(R_i-T_a)+G_m(T_m-T_a)+(G_e+G_v)(T_o-T_a)+P
+```
+
+$G_e$ describes heat transfer through the building envelope. $G_v$ describes ventilation. When outdoor temperature $T_o$ is below room temperature, opening a window increases the loss.
+
+For volume $V$ in m³, air density 1.2 kg/m³ and specific heat 1,005 J/(kg·K), the simulator uses
+
+```math
+C_a=1.2\times1005\times V,\qquad G_v=C_a\frac{n_c+D n_d}{3600}.
+```
+
+$n_c$ is the baseline air changes per hour. An open window ($D=1$) adds $n_d$. Dividing by 3,600 converts the rate to seconds⁻¹.
+
+### How long does stored heat last?
+
+Hold supply temperature, room temperature and opening constant. Collect the terms in $R_i$ in the radiator equation to get $dR_i/dt=(R_\infty-R_i)/\tau_r$, where
+
+```math
+R_\infty=\frac{H u_i T_s+G_r T_a}{H u_i+G_r},\qquad
+\tau_r=\frac{C_r}{H u_i+G_r}.
+```
+
+The equilibrium $R_\infty$ is where input equals output. The time constant $\tau_r$ sets the speed of approach.
+
+```math
+R_i(t)=R_\infty+[R_i(0)-R_\infty]e^{-t/\tau_r}
+```
+
+Close the valve and $u_i=0$. Now $R_\infty=T_a$ and $\tau_r=C_r/G_r$. After one time constant, 37% of the original temperature gap remains. The gap halves every $\tau_r\ln 2$ seconds.
+
+### Formulas derived from the heat balances
+
+For replaying recorded openings, we can simplify the room to two quantities. $T$ is air temperature in °C. $q$ is the combined heating contribution in °C/h, the rate at which the radiators alone would warm the room. **Time is now in hours.**
+
+```math
+\frac{dq}{dt}=a(gu-q),\qquad \frac{dT}{dt}=q-k(T-E)
+```
+
+- **Heating.** At a shared opening $u$, the heating contribution approaches $gu$. Here $g$ is the full-opening gain in °C/h and $a=1/\tau$ sets the response speed.
+- **Cooling.** With no radiator heat, the room approaches $E$ at rate $k$ (h⁻¹). $E$ includes background gains and can differ from outdoor temperature.
+
+**What opening holds the target?** At steady state both derivatives vanish. Substituting $q=gu$ into the room equation gives
+
+```math
+T_\infty=E+\frac{gu}{k},\qquad u_h=\frac{k(S-E)}{g}.
+```
+
+For example, if $E=17$ °C, $S=21$ °C and $k=0.12$ h⁻¹, the room loses $0.12(21-17)=0.48$ °C/h at target. With $g=3$ °C/h, the balancing opening is $0.48/3=0.16$, or **16%**. These illustrative values explain the calculation. The integration uses the configured hold percentage. A result outside $[0,1]$ means the valves alone cannot maintain that target under the assumed conditions.
+
+**What happens before equilibrium?** For constant $u$, solve the first equation from initial heat rate $q_0$. Substitute the result into the second and integrate from temperature $T_0$.
+
+```math
+\begin{aligned}
+q(t)&=gu+(q_0-gu)e^{-at},\\
+T(t)&=T_\infty+(T_0-T_\infty)e^{-kt}
+       +(q_0-gu)\frac{e^{-at}-e^{-kt}}{k-a}.
+\end{aligned}
+```
+
+The last term accounts for heat carried over from the previous opening. It vanishes if $q_0=gu$. For $k=a$, replace the fraction by its limit $t e^{-kt}$.
+
+- **Peak after closure.** Set $u=0$. The room keeps warming while $q_0e^{-at}>k[T(t)-E]$. It peaks when the two sides become equal as heating falls below losses.
+- **Boost for a deadline.** Run the solution at full opening for $s$ hours. Carry **both** $T$ and $q$ into a hold interval of length $D-s$ for deadline $D$. If the no-boost and full-boost results bracket the target, use bisection on $s$ to solve $T(D;s)=S$.
+
+## Calibrating a room from observations
+
+Room Heat uses your settings from day one. Calibration is optional, offline work with recorder history. Start with one question and use actual sensor timestamps. A five-second controller check adds no new thermometer reading.
+
+| Question | What to measure |
+| --- | --- |
+| How quickly does the room cool? | After the radiators cool, fit $T(t)=E+(T_0-E)e^{-kt}$ with windows closed and valves at zero. |
+| How long does the radiator stay hot? | With steady room air and closed valves, record two falling, positive probe-to-air gaps. |
+| Is the hold opening right? | Compare drift during sustained partial openings in similar weather. Raise hold slightly for persistent cooling and lower it for persistent warming. |
+| Does boost cause overshoot? | Compare the peak and recovery time across similar starts. Try a shorter minimum boost or a lower warm-probe threshold, one change at a time. |
+
+For a closed radiator, divide the exponential cooldown equation at two times to cancel the initial gap. Taking logarithms gives
+
+```math
+\widehat{\tau}_r=\frac{t_2-t_1}{\ln(\Delta_1/\Delta_2)}.
+```
+
+If the gap falls from 12 °C to 6 °C in 42 minutes, the time constant is $42/\ln 2\approx61$ minutes. This estimates $C_r/G_r$. Separating the two requires another measurement.
+
+In one room, 15 cooldowns gave a median of **61 minutes** and a range of **51–130 minutes**. A separate three-reading warm-up fit gave a **6.5-minute** lag. The first measures surface cooling, the second estimates how quickly heating affects room air in the simplified model. Substituting one for the other would change the forecast.
+
+[See the data selection, fitting procedure and validation results](docs/calibration.md). The historical tests did not establish ±0.2 °C forecast accuracy.
+
+## Troubleshooting
+
+- **No movement?** Check for Observe mode, a pause or a competing controller. Check sensor timestamps too. Quiet sensors keep their last numeric reading.
+- **Did the command reach every valve?** Compare `requested_opening` with `confirmed_opening`. Confirmation means all heads report matching limits. It doesn’t measure water flow.
+- **Repeated misses or unconfirmed commands?** [Trace a decision in the debug log](#trace-a-decision).
+
+### Trace a decision
+
+Enable debug logging for Room Heat, reproduce the issue and filter the Core log by room name. Disable debug logging afterwards to stop recording every five-second check.
+
+- `custom_components.room_heat.policy` shows which readings, thresholds and timers led to the decision.
+- `custom_components.room_heat.runtime` shows ownership checks, requested settings, cached mismatches, backoff, command attempts and readbacks. Check for a matching readback even if the Home Assistant service call succeeded.
+
+[Developer guide and tests](docs/api.md) · [Apache License 2.0](LICENSE)
